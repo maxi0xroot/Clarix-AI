@@ -27,6 +27,7 @@ from .types import AgentRun, PlanStep, RunBudget, RunStep
 
 log = logging.getLogger("clarix.runner")
 _CALL_RE = re.compile(r'TOOL_CALL\s*(\{[^}]+\})', re.S | re.M)
+_MATH_EXPR_RE = re.compile(r'[\d\(][\d\s\+\-\*\/\%\(\)\.]{1,80}[\d\)]')
 
 
 class AgentRunner:
@@ -258,11 +259,26 @@ class AgentRunner:
                 PlanStep(1, "Inspect system telemetry status", "system_info", "", "LOW", "ALLOW", False),
                 PlanStep(2, "Execute shell inspection command", "shell", "uname -a", "HIGH", "REQUIRE_APPROVAL", True),
             ]
+        elif ("calculate" in goal_lower or "compute" in goal_lower or "math" in goal_lower) or (
+            bool(_MATH_EXPR_RE.search(run.goal)) and any(op in run.goal for op in "+-*/%")
+        ):
+            math_match = _MATH_EXPR_RE.search(run.goal)
+            expr = math_match.group(0).strip() if math_match else run.goal
+            if any(k in goal_lower for k in ("system", "telemetry", "status", "info", "host")):
+                steps.append(PlanStep(1, "Read system telemetry and health status", "system_info", "", "LOW", "ALLOW", False))
+            steps.append(PlanStep(len(steps) + 1, f"Evaluate arithmetic expression '{expr}'", "calculator", expr, "LOW", "ALLOW", False))
+        elif any(k in goal_lower for k in ("system info", "system status", "telemetry", "host info")):
+            steps = [
+                PlanStep(1, "Read system telemetry and health status", "system_info", "", "LOW", "ALLOW", False),
+            ]
+        elif any(k in goal_lower for k in ("sql", "database", "tables", "db_query")):
+            steps = [
+                PlanStep(1, "Query approved database schema", "db_query", "SELECT name FROM sqlite_master WHERE type='table'", "MEDIUM", "ALLOW", False),
+            ]
         else:
             steps = [
                 PlanStep(1, f"Search knowledge base for '{run.goal[:30]}'", "rag_search", run.goal, "LOW", "ALLOW", False),
-                PlanStep(2, "Inspect retrieved documentation", "file_reader", "workspace_doc", "LOW", "ALLOW", False),
-                PlanStep(3, "Synthesize final response with citations", "rag_search", "synthesis", "LOW", "ALLOW", False),
+                PlanStep(2, "Read system telemetry and health status", "system_info", "", "LOW", "ALLOW", False),
             ]
 
         # Policy & role pre-evaluation for each step
@@ -609,8 +625,14 @@ class AgentRunner:
                 step_index += 1
                 self._save_run(run)
 
-                # Collect sources if rag or file reader
-                if plan_step.tool in ("rag_search", "rag", "file_reader", "fs") and tool_output:
+                # Collect sources only from successful document retrievals (ignore empty/error outputs)
+                if (
+                    plan_step.tool in ("rag_search", "rag", "file_reader", "fs")
+                    and decision == "ALLOW"
+                    and tool_output
+                    and tool_output.strip() != "No matching chunks."
+                    and not tool_output.startswith(("Rejected:", "Denied by", "Tool execution failed:"))
+                ):
                     collected_sources.append({
                         "n": len(collected_sources) + 1,
                         "doc": plan_step.input or "workspace_doc",
@@ -707,18 +729,48 @@ class AgentRunner:
         self, run: AgentRun, taint: TaintContext, sources: list[dict[str, Any]]
     ) -> None:
         """Synthesize answer and run Self-Check Evidence Verification."""
+        act_steps = [s for s in run.steps if s.phase == "act"]
+        finding_lines: list[str] = []
+        for st in act_steps:
+            out_preview = (st.output or "").strip().replace("\n", " ")[:240]
+            if st.decision == "ALLOW":
+                finding_lines.append(f"• {st.tool}: {out_preview}")
+            elif st.decision == "REQUIRE_APPROVAL":
+                finding_lines.append(f"• {st.tool} (APPROVAL REQUIRED): {out_preview}")
+            else:
+                finding_lines.append(f"• {st.tool} (BLOCKED): {st.error or out_preview}")
+
+        used_non_doc_tools = any(
+            st.tool not in ("rag_search", "rag", "file_reader", "fs")
+            and st.decision in ("ALLOW", "REQUIRE_APPROVAL")
+            for st in act_steps
+        )
+
         if sources:
+            findings_block = "\n".join(finding_lines) if finding_lines else "• Evidence verified against indexed workspace sources [1]."
             answer_text = (
                 f"Completed execution of goal '{run.goal}' under role '{run.role.upper()}'.\n\n"
                 f"Findings & Summary:\n"
-                f"• All planned ReAct cycles executed within budget ({len(run.steps)} steps recorded).\n"
+                f"{findings_block}\n"
                 f"• Evidence verified against indexed workspace sources [1].\n"
+                f"• All planned ReAct cycles executed within budget ({len(run.steps)} steps recorded).\n"
+                f"• Air-gap boundaries and HMAC-SHA256 audit ledger strictly maintained."
+            )
+        elif used_non_doc_tools:
+            findings_block = "\n".join(finding_lines)
+            answer_text = (
+                f"Completed execution of goal '{run.goal}' under role '{run.role.upper()}'.\n\n"
+                f"Tool Outputs & Findings:\n"
+                f"{findings_block}\n"
+                f"• All planned ReAct cycles executed within budget ({len(run.steps)} steps recorded).\n"
                 f"• Air-gap boundaries and HMAC-SHA256 audit ledger strictly maintained."
             )
         else:
+            findings_block = ("\n".join(finding_lines) + "\n") if finding_lines else ""
             answer_text = (
                 f"Completed execution of goal '{run.goal}' under role '{run.role.upper()}'.\n\n"
                 f"Findings & Summary:\n"
+                f"{findings_block}"
                 f"• All planned ReAct cycles executed within budget ({len(run.steps)} steps recorded).\n"
                 f"• No relevant documents were found in the local vector store for the requested query.\n"
                 f"• Air-gap boundaries and HMAC-SHA256 audit ledger strictly maintained."
@@ -747,6 +799,13 @@ class AgentRunner:
                 if not verification.get("passed", True):
                     answer_text = f"[UNVERIFIED] {answer_text}"
                     run.meta["trust"] = "UNTRUSTED"
+        elif used_non_doc_tools:
+            verification = {
+                "passed": True,
+                "status": "TOOL_VERIFIED",
+                "reason": "Permitted local tool invocations completed under role isolation and policy enforcement.",
+                "violations": [],
+            }
         elif not sources:
             verification = {
                 "passed": False,

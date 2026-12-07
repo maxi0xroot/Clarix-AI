@@ -1,27 +1,35 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
+  BookOpen,
   Bot,
+  Calendar,
+  Check,
   CheckCircle2,
   ChevronDown,
-  Clock,
+  ClipboardCheck,
   Eye,
-  FastForward,
   FileAudio,
   FileText,
   Key,
+  Layers,
+  LayoutGrid,
   Lock,
+  MessageSquare,
   Mic,
   Paperclip,
   Pause,
   Play,
   RotateCcw,
+  Search,
   Send,
   Settings2,
   Shield,
   ShieldAlert,
+  ShieldCheck,
   Sliders,
   Square,
+  Terminal,
   Trash2,
   Volume2,
   VolumeX,
@@ -58,7 +66,7 @@ const ROLES = [
   {
     id: 'researcher' as const,
     name: 'Researcher',
-    desc: 'Read-only access to local documents & static telemetry. Zero external tools.',
+    desc: 'Read and analyze local documents.',
     tools: ['rag_search', 'file_reader', 'system_info'],
     risk: 'LOW',
     badge: 'LEAST PRIVILEGE',
@@ -66,7 +74,7 @@ const ROLES = [
   {
     id: 'analyst' as const,
     name: 'Analyst',
-    desc: 'Document search + AST calculator + read-only SQL querying.',
+    desc: 'Search, analyze, and query data.',
     tools: ['rag_search', 'file_reader', 'calculator', 'db_query', 'system_info'],
     risk: 'MEDIUM',
     badge: 'DEFAULT ROLE',
@@ -74,12 +82,54 @@ const ROLES = [
   {
     id: 'operator' as const,
     name: 'Operator',
-    desc: 'Adds shell execution. Every shell invocation requires human approval.',
+    desc: 'Run system commands (requires approval).',
     tools: ['rag_search', 'file_reader', 'calculator', 'db_query', 'shell', 'system_info'],
     risk: 'HIGH',
     badge: 'HUMAN-IN-THE-LOOP',
   },
 ];
+
+const WORKFLOW_DISPLAY: Record<string, { title: string; desc: string }> = {
+  'workflow-summarize-risks': {
+    title: 'Summarize Documents',
+    desc: 'Generate a clear summary.',
+  },
+  'workflow-cross-check': {
+    title: 'Check Contradictions',
+    desc: 'Find conflicting information.',
+  },
+  'workflow-security-audit': {
+    title: 'Security Audit',
+    desc: 'Scan for policy and security risks.',
+  },
+  'workflow-daily-integrity': {
+    title: 'Integrity Report',
+    desc: 'Verify signatures and data integrity.',
+  },
+};
+
+function formatRunStatusLabel(status?: string): string {
+  switch (status) {
+    case 'COMPLETED':
+      return 'Completed';
+    case 'RUNNING':
+      return 'Running';
+    case 'PLANNING':
+      return 'Planning';
+    case 'AWAITING_PLAN_APPROVAL':
+      return 'Awaiting Approval';
+    case 'PAUSED':
+      return 'Paused';
+    case 'STOPPED':
+      return 'Stopped';
+    case 'REJECTED':
+      return 'Rejected';
+    case 'BUDGET_EXCEEDED':
+      return 'Budget Exceeded';
+    default:
+      return 'Idle';
+  }
+}
 
 const CMDS = [
   { cmd: '/rag list', desc: 'documents indexed locally', fill: '/rag list' },
@@ -422,7 +472,7 @@ export default function AgentPage() {
         if (sp.get('tab') === 'chat') return 'chat';
       }
     } catch {}
-    return 'chat';
+    return 'cockpit';
   });
 
   // --- Interactive Chat State ---
@@ -483,9 +533,9 @@ export default function AgentPage() {
   });
 
   // --- Controlled Agentic Cockpit State ---
-  const [selectedRole, setSelectedRole] = useState<'researcher' | 'analyst' | 'operator'>('analyst');
+  const [selectedRole, setSelectedRole] = useState<'researcher' | 'analyst' | 'operator'>('researcher');
   const [selectedPlanMode, setSelectedPlanMode] = useState<'plan_then_act' | 'dry_run' | 'auto'>('plan_then_act');
-  const [agentGoal, setAgentGoal] = useState('Analyze indexed workspace architecture and security specifications, cross-check assertions, and flag any compliance risks.');
+  const [agentGoal, setAgentGoal] = useState('');
   const [activeRun, setActiveRun] = useState<AgentRun | null>(null);
   const [pastRuns, setPastRuns] = useState<AgentRun[]>([]);
   const [workflows, setWorkflows] = useState<WorkflowDef[]>([]);
@@ -800,173 +850,245 @@ export default function AgentPage() {
 
   return (
     <Page>
-      {/* Tab Navigator */}
-      <div className="agent-nav-tabs" role="tablist">
+      {/* Top Cockpit Header Bar */}
+      <div className="agent-topbar" role="tablist" aria-label="Agent workspace views">
         <button
           type="button"
-          className={cx('agent-nav-tab', activeTab === 'cockpit' && 'is-active')}
+          className={cx('agent-topbar-title', activeTab === 'cockpit' && 'is-active')}
           role="tab"
           aria-selected={activeTab === 'cockpit'}
           onClick={() => setActiveTab('cockpit')}
         >
-          <Zap width={16} height={16} /> Controlled Agent Cockpit (ReAct / Plan-then-Act)
+          <Zap width={16} height={16} className="agent-topbar-zap" />
+          <span className="agent-topbar-primary">Controlled Agent Cockpit</span>
+          <span className="agent-topbar-sub">(ReAct / Plan-then-Act)</span>
         </button>
-        <button
-          type="button"
-          className={cx('agent-nav-tab', activeTab === 'chat' && 'is-active')}
-          role="tab"
-          aria-selected={activeTab === 'chat'}
-          onClick={() => setActiveTab('chat')}
-        >
-          <Bot width={16} height={16} /> Interactive Chat & Voice ({tts.enabled ? 'TTS ON' : 'TTS OFF'})
-        </button>
+
+        <div className="agent-topbar-actions">
+          <button
+            type="button"
+            className={cx('agent-topbar-btn', activeTab === 'chat' && 'is-active')}
+            role="tab"
+            aria-selected={activeTab === 'chat'}
+            onClick={() => setActiveTab('chat')}
+          >
+            <MessageSquare width={15} height={15} />
+            <span>Chat</span>
+          </button>
+
+          <button
+            type="button"
+            className={cx('agent-topbar-btn', tts.enabled && 'is-voice-on')}
+            onClick={() => tts.toggleEnabled()}
+            disabled={!tts.isAvailable}
+            title={
+              !tts.isAvailable
+                ? 'Voice output unavailable (no local voice models or OS voices found)'
+                : tts.enabled
+                ? 'Voice output ON (Ctrl+Shift+S) — click to mute'
+                : 'Voice output OFF (Ctrl+Shift+S) — click to enable'
+            }
+          >
+            <Mic width={15} height={15} />
+            <span>Voice ({tts.enabled ? 'On' : 'Off'})</span>
+          </button>
+        </div>
       </div>
 
       {activeTab === 'cockpit' ? (
         <div className="agent-cockpit">
-          {/* Top Header Card */}
-          <Card>
-            <PageHeader
-              icon={<Shield color="#2563ff" />}
-              title="Controlled Autonomous Agent & ReAct Orchestrator"
-              subtitle="Enforces Plan-then-Act gates, ReAct execution budgets, cryptographic capability tokens, offline memory encryption (POL-008), and evidence verification."
-              aside={
-                <div style={{ display: 'flex', gap: '.4rem', alignItems: 'center' }}>
-                  <Pill tone={activeRun?.status === 'RUNNING' ? 'green' : activeRun?.status === 'AWAITING_PLAN_APPROVAL' ? 'amber' : 'gray'}>
-                    STATUS: {activeRun?.status || 'IDLE'}
-                  </Pill>
-                  {scheduler && (
-                    <button
-                      type="button"
-                      className={cx('cx-btn cx-btn--sm', scheduler.enabled ? 'cx-btn--primary' : 'cx-btn--secondary')}
-                      onClick={handleToggleScheduler}
-                      title="Toggle offline daily integrity scheduler"
-                    >
-                      <Clock width={13} height={13} /> {scheduler.enabled ? 'Daily Scheduler ON' : 'Daily Scheduler OFF'}
-                    </button>
-                  )}
+          {/* Main Cockpit Card */}
+          <Card className="agent-cockpit-card">
+            <div className="agent-cockpit-header">
+              <div className="agent-cockpit-brand">
+                <div className="agent-cockpit-shield">
+                  <Shield width={32} height={32} strokeWidth={2} color="#1a73e8" />
                 </div>
-              }
-            />
-
-            {/* Section 1: Agent Roles (Least Privilege) */}
-            <div style={{ marginTop: '.8rem' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '.4rem' }}>
-                <span className="cx-label" style={{ margin: 0, font: '700 .75rem var(--font-sans)', color: '#334155' }}>
-                  1. SELECT AGENT ROLE (LEAST PRIVILEGE CAPABILITY):
-                </span>
-                <span className="cx-pill cx-pill--gray">Tools outside chosen role are invisible to model</span>
+                <div>
+                  <h1 className="agent-cockpit-h1">
+                    Controlled Autonomous Agent &amp; ReAct Orchestrator
+                  </h1>
+                  <p className="agent-cockpit-sub">
+                    Securely plan, reason, and execute tasks with policy control and evidence verification.
+                  </p>
+                </div>
               </div>
+
+              <div className="agent-cockpit-status-group">
+                <span
+                  className={cx(
+                    'agent-status-badge',
+                    activeRun?.status === 'COMPLETED'
+                      ? 'is-completed'
+                      : activeRun?.status === 'RUNNING'
+                      ? 'is-running'
+                      : activeRun?.status === 'AWAITING_PLAN_APPROVAL'
+                      ? 'is-amber'
+                      : activeRun?.status === 'STOPPED' || activeRun?.status === 'REJECTED'
+                      ? 'is-red'
+                      : 'is-idle'
+                  )}
+                >
+                  <CheckCircle2 width={14} height={14} />
+                  <span>{formatRunStatusLabel(activeRun?.status)}</span>
+                </span>
+
+                <button
+                  type="button"
+                  className={cx('agent-scheduler-btn', scheduler?.enabled && 'is-enabled')}
+                  onClick={handleToggleScheduler}
+                  disabled={!scheduler}
+                  title="Toggle offline daily integrity scheduler"
+                >
+                  <Calendar width={14} height={14} />
+                  <span>Scheduler: {scheduler?.enabled ? 'On' : 'Off'}</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Section 1: Select Agent Role */}
+            <div className="agent-section">
+              <h2 className="agent-section-title">1. Select Agent Role</h2>
               <div className="agent-role-grid">
                 {ROLES.map((r) => {
                   const isSel = selectedRole === r.id;
+                  const RoleIcon = r.id === 'researcher' ? BookOpen : r.id === 'analyst' ? Search : Terminal;
                   return (
                     <div
                       key={r.id}
+                      role="button"
+                      tabIndex={0}
                       className={cx('agent-role-card', isSel && 'is-selected')}
                       onClick={() => setSelectedRole(r.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setSelectedRole(r.id);
+                        }
+                      }}
+                      title={`Risk: ${r.risk} · Tools: ${r.tools.join(', ')}`}
                     >
-                      <div className="agent-role-head">
-                        <span className="agent-role-title">{r.name}</span>
-                        <span className={cx('cx-pill', r.risk === 'LOW' ? 'cx-pill--green' : r.risk === 'MEDIUM' ? 'cx-pill--amber' : 'cx-pill--red')}>
-                          {r.risk} RISK
-                        </span>
+                      <div className="agent-role-icon">
+                        <RoleIcon width={24} height={24} strokeWidth={1.9} />
                       </div>
-                      <p className="agent-role-desc">{r.desc}</p>
-                      <div className="agent-role-tools">Tools: {r.tools.join(', ')}</div>
+                      <div className="agent-role-copy">
+                        <div className="agent-role-title">{r.name}</div>
+                        <p className="agent-role-desc">{r.desc}</p>
+                      </div>
+                      <span className={cx('agent-role-radio', isSel && 'is-checked')} aria-hidden="true">
+                        {isSel && <Check width={12} height={12} strokeWidth={3} color="#ffffff" />}
+                      </span>
                     </div>
                   );
                 })}
               </div>
             </div>
 
-            {/* Section 2: Execution Mode Selector & Goal Input */}
-            <div style={{ marginTop: '1rem', display: 'flex', flexDirection: 'column', gap: '.6rem' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '.5rem' }}>
-                <span className="cx-label" style={{ margin: 0, font: '700 .75rem var(--font-sans)', color: '#334155' }}>
-                  2. EXECUTION MODE & GOAL:
-                </span>
-                <div className="seg" role="group" aria-label="Execution Mode">
-                  <button
-                    type="button"
-                    className="cx-chip"
-                    aria-pressed={selectedPlanMode === 'plan_then_act'}
-                    onClick={() => setSelectedPlanMode('plan_then_act')}
-                  >
-                    📋 Plan-Then-Act (Operator Gate)
-                  </button>
-                  <button
-                    type="button"
-                    className="cx-chip"
-                    aria-pressed={selectedPlanMode === 'dry_run'}
-                    onClick={() => setSelectedPlanMode('dry_run')}
-                  >
-                    🔍 Dry-Run Preview (0 Tools)
-                  </button>
-                  <button
-                    type="button"
-                    className="cx-chip"
-                    aria-pressed={selectedPlanMode === 'auto'}
-                    onClick={() => setSelectedPlanMode('auto')}
-                  >
-                    ⚡ Auto ReAct Loop
-                  </button>
-                </div>
-              </div>
-
-              <div style={{ display: 'flex', gap: '.6rem', flexWrap: 'wrap' }}>
-                <textarea
-                  className="cx-input"
-                  style={{ flex: 1, minHeight: 64, fontFamily: 'var(--font-sans)', fontSize: '.84rem', lineHeight: 1.4 }}
-                  value={agentGoal}
-                  onChange={(e) => setAgentGoal(e.target.value)}
-                  placeholder="Enter objective for the agent (e.g. Cross-check specifications for contradictions, summarize risks, or inspect classifications)…"
-                  rows={2}
-                />
+            {/* Section 2: Execution Mode */}
+            <div className="agent-section">
+              <h2 className="agent-section-title">2. Execution Mode</h2>
+              <div className="agent-mode-row" role="group" aria-label="Execution Mode">
                 <button
                   type="button"
-                  className="cx-btn cx-btn--primary"
-                  style={{ alignSelf: 'stretch', minWidth: 140, display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', gap: '.3rem' }}
-                  disabled={runningAction || !agentGoal.trim()}
-                  onClick={() => void handleLaunchRun()}
+                  className={cx('agent-mode-btn', selectedPlanMode === 'plan_then_act' && 'is-active')}
+                  aria-pressed={selectedPlanMode === 'plan_then_act'}
+                  onClick={() => setSelectedPlanMode('plan_then_act')}
                 >
-                  {runningAction ? <Spinner label="Launching" /> : <><Play width={18} height={18} /> Launch Agent</>}
+                  <Layers width={16} height={16} />
+                  <span>Plan-Then-Act</span>
+                  {selectedPlanMode === 'plan_then_act' && (
+                    <span className="agent-mode-check" aria-hidden="true">
+                      <Check width={11} height={11} strokeWidth={3} color="#1a73e8" />
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  className={cx('agent-mode-btn', selectedPlanMode === 'auto' && 'is-active')}
+                  aria-pressed={selectedPlanMode === 'auto'}
+                  onClick={() => setSelectedPlanMode('auto')}
+                >
+                  <Zap width={16} height={16} />
+                  <span>ReAct (Reason + Act)</span>
+                  {selectedPlanMode === 'auto' && (
+                    <span className="agent-mode-check" aria-hidden="true">
+                      <Check width={11} height={11} strokeWidth={3} color="#1a73e8" />
+                    </span>
+                  )}
                 </button>
               </div>
             </div>
 
-            {/* Section 3: Built-In One-Click Workflows */}
-            <div style={{ marginTop: '1.2rem' }}>
-              <span className="cx-label" style={{ margin: '0 0 .4rem', font: '700 .75rem var(--font-sans)', color: '#334155' }}>
-                3. BUILT-IN WORKFLOW TEMPLATES:
-              </span>
+            {/* Section 3: Task (Goal) */}
+            <div className="agent-section">
+              <h2 className="agent-section-title">3. Task (Goal)</h2>
+              <div className="agent-task-row">
+                <textarea
+                  className="agent-task-input"
+                  value={agentGoal}
+                  onChange={(e) => setAgentGoal(e.target.value)}
+                  placeholder={"Describe what you want the agent to do...\ne.g., Analyze the documents and highlight risks."}
+                  rows={2}
+                />
+                <button
+                  type="button"
+                  className="agent-launch-btn"
+                  disabled={runningAction || !agentGoal.trim()}
+                  onClick={() => void handleLaunchRun()}
+                >
+                  {runningAction ? (
+                    <Spinner label="Launching" />
+                  ) : (
+                    <>
+                      <Play width={16} height={16} />
+                      <span>Launch Agent</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {/* Section 4: Quick Workflows */}
+            <div className="agent-section">
+              <h2 className="agent-section-title agent-section-title--icon">
+                <LayoutGrid width={17} height={17} />
+                <span>Quick Workflows</span>
+              </h2>
               <div className="agent-workflows-grid">
-                {workflows.map((wf) => (
-                  <div key={wf.id} className="agent-wf-card">
-                    <div>
-                      <div className="agent-wf-title">
-                        {wf.id === 'workflow-daily-integrity' ? <Lock color="#059669" width={14} height={14} /> : <FileText color="#2563ff" width={14} height={14} />}
-                        {wf.name}
-                      </div>
-                      <p className="agent-wf-desc">{wf.description}</p>
-                    </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '.4rem' }}>
-                      <span className="cx-pill cx-pill--gray" style={{ fontSize: '.68rem' }}>Role: {wf.defaultRole.toUpperCase()}</span>
-                      <button
-                        type="button"
-                        className="cx-btn cx-btn--secondary cx-btn--sm"
-                        disabled={runningAction}
-                        onClick={() => {
-                          setAgentGoal(wf.defaultGoal);
-                          setSelectedRole(wf.defaultRole as any);
-                          void handleLaunchRun(wf.defaultGoal, wf.defaultRole);
-                        }}
-                      >
-                        Run <FastForward width={11} height={11} />
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                {workflows.map((wf) => {
+                  const meta = WORKFLOW_DISPLAY[wf.id];
+                  const wfTitle = meta ? meta.title : wf.name;
+                  const wfDesc = meta ? meta.desc : wf.description;
+                  const isAudit = wf.id === 'workflow-security-audit';
+                  const isCross = wf.id === 'workflow-cross-check';
+                  const isIntegrity = wf.id === 'workflow-daily-integrity';
+                  const WfIcon = isAudit ? ShieldCheck : isCross ? Shield : isIntegrity ? ClipboardCheck : FileText;
+                  return (
+                    <button
+                      key={wf.id}
+                      type="button"
+                      className="agent-wf-card"
+                      disabled={runningAction}
+                      onClick={() => {
+                        setAgentGoal(wf.defaultGoal);
+                        setSelectedRole(wf.defaultRole as any);
+                        void handleLaunchRun(wf.defaultGoal, wf.defaultRole);
+                      }}
+                      title={wf.description}
+                    >
+                      <span className={cx('agent-wf-icon', isAudit ? 'is-green' : 'is-blue')}>
+                        <WfIcon width={18} height={18} />
+                      </span>
+                      <span className="agent-wf-copy">
+                        <span className="agent-wf-title">{wfTitle}</span>
+                        <span className="agent-wf-desc">{wfDesc}</span>
+                      </span>
+                      <span className="agent-wf-play" aria-hidden="true">
+                        <Play width={10} height={10} />
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </Card>

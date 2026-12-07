@@ -234,6 +234,37 @@ class TestAgenticCapabilities(Env):
         st2 = sched.toggle(False)
         self.assertFalse(st2["enabled"])
 
+    def test_11_all_roles_and_modes_matrix(self):
+        """Verify Plan-Then-Act and ReAct (auto) across Researcher, Analyst, and Operator."""
+        matrix = [
+            ("researcher", "plan_then_act", "Check system info and calculate 25 * 14 + 50"),
+            ("researcher", "auto", "Check system info"),
+            ("analyst", "plan_then_act", "Check system info and calculate 25 * 14 + 50"),
+            ("analyst", "auto", "Calculate 25 * 14 + 50"),
+            ("operator", "plan_then_act", "Run shell command uname -a"),
+            ("operator", "auto", "Run shell command uname -a"),
+        ]
+        for role, mode, goal in matrix:
+            run = self.ctx.agentic_runner.create_run(goal=goal, role=role, plan_mode=mode)
+            if mode == "plan_then_act":
+                self.assertEqual(run.status, "AWAITING_PLAN_APPROVAL")
+                run = self.ctx.agentic_runner.approve_plan(run.id, approved=True)
+            if run.id in self.ctx.agentic_runner._threads:
+                self.ctx.agentic_runner._threads[run.id].join(timeout=5.0)
+            final = self.ctx.agentic_runner.get_run(run.id)
+            self.assertEqual(final.status, "COMPLETED")
+            act_steps = [s for s in final.steps if s.phase == "act"]
+            if role == "researcher" and "calculate" in goal.lower():
+                self.assertTrue(any(s.tool == "calculator" and s.decision == "BLOCK" for s in act_steps))
+                self.assertTrue(any(s.tool == "system_info" and s.decision == "ALLOW" for s in act_steps))
+            elif role == "analyst":
+                self.assertTrue(any(s.tool == "calculator" and s.decision == "ALLOW" and "400" in s.output for s in act_steps))
+                self.assertIn("400", final.result_text)
+                self.assertTrue(final.verification.get("passed"))
+            elif role == "operator":
+                self.assertTrue(any(s.tool == "system_info" and s.decision == "ALLOW" for s in act_steps))
+                self.assertTrue(any(s.tool == "shell" and s.decision == "REQUIRE_APPROVAL" for s in act_steps))
+
 
 if __name__ == "__main__":
     unittest.main()
