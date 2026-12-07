@@ -1,6 +1,31 @@
+# Runtime & local state
 models/
 data/
 *.log
+*.local
+backend/.env
+
+# Python / tests
 .venv/
+venv/
 __pycache__/
+*.pyc
+.pytest_cache/
+
+# Node / Frontend build
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Tauri / Desktop build artifacts
+src-tauri/target/
+src-tauri/binaries/
+src-tauri/gen/
+*.dmg
+*.app/
+
+# OS & Office temp lockfiles
 .DS_Store
+~$*.docx
+~$*.xlsx
+~$*.pptx

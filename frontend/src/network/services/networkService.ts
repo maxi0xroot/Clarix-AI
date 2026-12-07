@@ -12,7 +12,10 @@ import {
 import { demoNetworkService } from './demoNetworkService';
 import { networkDiagnosticService } from './networkDiagnosticService';
 
-const API_BASE = import.meta.env.VITE_API_BASE || 'http://127.0.0.1:8080';
+const DEFAULT_API_BASE = import.meta.env.VITE_API_BASE || 'http://127.0.0.1:8080';
+const getApiBase = (): string =>
+  (typeof window !== 'undefined' && (window as unknown as { __CLARIX_NETWORK_API_BASE__?: string }).__CLARIX_NETWORK_API_BASE__) ||
+  DEFAULT_API_BASE;
 const DEFAULT_TIMEOUT_MS = 3500;
 
 async function fetchWithTimeout(url: string, options: RequestInit = {}, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<Response> {
@@ -33,7 +36,7 @@ class NetworkService {
 
   public async checkBackendHealth(): Promise<boolean> {
     try {
-      const res = await fetchWithTimeout(`${API_BASE}/api/network/status?demo_mode=healthy`, { method: 'GET' }, 1500);
+      const res = await fetchWithTimeout(`${getApiBase()}/api/network/status?demo_mode=healthy`, { method: 'GET' }, 1500);
       this.backendAvailable = res.ok;
       return res.ok;
     } catch {
@@ -48,7 +51,7 @@ class NetworkService {
 
   public async getStatus(demoMode: DemoMode = 'healthy'): Promise<{ data: NetworkStatus; isLiveBackend: boolean }> {
     try {
-      const res = await fetchWithTimeout(`${API_BASE}/api/network/status?demo_mode=${demoMode}`);
+      const res = await fetchWithTimeout(`${getApiBase()}/api/network/status?demo_mode=${demoMode}`);
       if (res.ok) {
         const json = await res.json();
         this.backendAvailable = true;
@@ -62,7 +65,7 @@ class NetworkService {
 
   public async getTopology(demoMode: DemoMode = 'healthy'): Promise<{ data: TopologyData; isLiveBackend: boolean }> {
     try {
-      const res = await fetchWithTimeout(`${API_BASE}/api/network/topology?demo_mode=${demoMode}`);
+      const res = await fetchWithTimeout(`${getApiBase()}/api/network/topology?demo_mode=${demoMode}`);
       if (res.ok) {
         const json = await res.json();
         this.backendAvailable = true;
@@ -83,7 +86,7 @@ class NetworkService {
       const params = new URLSearchParams({ demo_mode: demoMode });
       if (status && status !== 'all') params.append('status', status);
       if (type && type !== 'all') params.append('type', type);
-      const res = await fetchWithTimeout(`${API_BASE}/api/network/devices?${params.toString()}`);
+      const res = await fetchWithTimeout(`${getApiBase()}/api/network/devices?${params.toString()}`);
       if (res.ok) {
         const json = await res.json();
         this.backendAvailable = true;
@@ -104,7 +107,7 @@ class NetworkService {
 
   public async getDeviceById(id: string, demoMode: DemoMode = 'healthy'): Promise<Device | undefined> {
     try {
-      const res = await fetchWithTimeout(`${API_BASE}/api/network/devices/${encodeURIComponent(id)}?demo_mode=${demoMode}`);
+      const res = await fetchWithTimeout(`${getApiBase()}/api/network/devices/${encodeURIComponent(id)}?demo_mode=${demoMode}`);
       if (res.ok) {
         return await res.json();
       }
@@ -118,8 +121,8 @@ class NetworkService {
   public async getInterfaces(deviceId?: string, demoMode: DemoMode = 'healthy'): Promise<Record<string, InterfaceInfo[]>> {
     try {
       const url = deviceId
-        ? `${API_BASE}/api/network/interfaces?device_id=${encodeURIComponent(deviceId)}&demo_mode=${demoMode}`
-        : `${API_BASE}/api/network/interfaces?demo_mode=${demoMode}`;
+        ? `${getApiBase()}/api/network/interfaces?device_id=${encodeURIComponent(deviceId)}&demo_mode=${demoMode}`
+        : `${getApiBase()}/api/network/interfaces?demo_mode=${demoMode}`;
       const res = await fetchWithTimeout(url);
       if (res.ok) {
         return await res.json();
@@ -148,7 +151,7 @@ class NetworkService {
       if (severity && severity !== 'all') params.append('severity', severity);
       if (status && status !== 'all') params.append('status', status);
       if (category && category !== 'all') params.append('category', category);
-      const res = await fetchWithTimeout(`${API_BASE}/api/network/incidents?${params.toString()}`);
+      const res = await fetchWithTimeout(`${getApiBase()}/api/network/incidents?${params.toString()}`);
       if (res.ok) {
         const json = await res.json();
         return { data: json, isLiveBackend: true };
@@ -175,7 +178,7 @@ class NetworkService {
     deviceId?: string
   ): Promise<{ data: DiagnoseResponse; isLiveBackend: boolean; error?: string }> {
     try {
-      const res = await fetchWithTimeout(`${API_BASE}/api/network/diagnose`, {
+      const res = await fetchWithTimeout(`${getApiBase()}/api/network/diagnose`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ query: query || 'Analyze Network', demo_mode: demoMode, device_id: deviceId }),
@@ -196,13 +199,13 @@ class NetworkService {
       return {
         data: await networkDiagnosticService.analyzeNetwork(demoMode),
         isLiveBackend: false,
-        error: `Network service not reachable at ${API_BASE}. Start it with start-network.bat`,
+        error: `Network service not reachable at ${getApiBase()}. Start it with start-network.bat`,
       };
     }
   }
 
   public getApiBase(): string {
-    return API_BASE;
+    return getApiBase();
   }
 
   public async remediate(
@@ -212,7 +215,7 @@ class NetworkService {
     deviceId?: string
   ): Promise<RemediateResponse> {
     try {
-      const res = await fetchWithTimeout(`${API_BASE}/api/network/remediate`, {
+      const res = await fetchWithTimeout(`${getApiBase()}/api/network/remediate`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -253,7 +256,7 @@ class NetworkService {
     demoMode: DemoMode = 'healthy'
   ): Promise<VerifyResponse> {
     try {
-      const res = await fetchWithTimeout(`${API_BASE}/api/network/verify`, {
+      const res = await fetchWithTimeout(`${getApiBase()}/api/network/verify`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ device_id: deviceId, target_ip: targetIp, command, demo_mode: demoMode }),

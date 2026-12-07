@@ -67,7 +67,7 @@ class TestTamperDemo(unittest.TestCase):
 
     def test_01_attack_script_refuses_real_db_and_unmarked_copy(self):
         """tools/attack_demo.py must strictly refuse to run on real DB and a copy of real DB lacking marker."""
-        script_path = Path(__file__).resolve().parent.parent.parent / "tools" / "attack_demo.py"
+        script_path = Path(__file__).resolve().parent.parent / "tools" / "attack_demo.py"
         real_db = self.data_dir / "clarix.db"
         self.assertTrue(real_db.is_file())
 

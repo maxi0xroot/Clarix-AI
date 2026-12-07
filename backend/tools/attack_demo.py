@@ -51,7 +51,7 @@ def resolve_demo_db(custom_path: str | None = None) -> Path:
         db_path = Path(custom_path).resolve()
     else:
         # Default: locate project root relative to this script
-        proj_root = Path(__file__).resolve().parents[1]
+        proj_root = Path(__file__).resolve().parents[2]
         c1 = (proj_root / "data" / "demo" / "clarix_demo.db").resolve()
         c2 = (proj_root / "backend" / "data" / "demo" / "clarix_demo.db").resolve()
         db_path = c1 if c1.is_file() else (c2 if c2.is_file() else c1)

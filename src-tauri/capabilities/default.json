@@ -1,0 +1,15 @@
+{
+  "$schema": "../frontend/node_modules/@tauri-apps/cli/schema.json",
+  "identifier": "default",
+  "description": "Minimum permissions required for Clarix AI desktop runtime.",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-maximize",
+    "core:window:allow-unmaximize",
+    "core:window:allow-minimize",
+    "core:window:allow-close",
+    "core:window:allow-set-title",
+    "core:event:default"
+  ]
+}
